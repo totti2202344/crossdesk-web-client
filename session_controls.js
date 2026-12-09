@@ -14,6 +14,20 @@
   const pageTitles = { main: "远程控制", video: "画面设置", network: "网络状态",
     display: "显示器", files: "文件传输", clipboard: "剪贴板", disconnect: "断开连接" };
 
+  function readMousePreference(name, fallback) {
+    try {
+      const value = window.localStorage.getItem("crossdesk." + name);
+      if (value === "true" || value === "false") return value === "true";
+    } catch (_) { /* Storage may be disabled. */ }
+    return fallback;
+  }
+
+  function saveMousePreference(name, value) {
+    try {
+      window.localStorage.setItem("crossdesk." + name, String(value));
+    } catch (_) { /* Keep the preference in memory for this page. */ }
+  }
+
   class SessionControls {
     constructor() {
       this.active = false;
@@ -22,7 +36,8 @@
       this.page = "main";
       this.orbPosition = null;
       this.keyboardPosition = null;
-      this.mouseVisible = false;
+      this.mouseVisible = readMousePreference("virtualMouseVisible", true);
+      control.virtualMouse.followsPointer = readMousePreference("mouseBarFollowsPointer", false);
       this.drag = null;
       this.suppressClick = false;
       this.fileRows = new Map();
@@ -78,18 +93,18 @@
           y: b.bottom - keyboard.offsetHeight };
         this.keyboardPosition = this.place(keyboard, kp.x, kp.y, b);
       }
-      control.virtualMouse.layout(mouse.style.display === "none" ? null : b);
       control.constrainViewport();
+      control.ensureVideoRect();
+      control.virtualMouse.layout(mouse.style.display === "none" ? null : b);
     }
 
     start() {
       control.setViewOnly(false);
       this.active = true;
       this.videoReady = false;
-      this.mouseVisible = true;
-      control.virtualMouse.target = null;
       this.orbPosition = null;
       this.keyboardPosition = null;
+      control.virtualMouse.manualPosition = null;
       control.hideVirtualKeyboard();
       this.close();
     }
@@ -101,7 +116,6 @@
       this.close();
       this.active = false;
       this.videoReady = false;
-      this.mouseVisible = false;
       this.setConnected(false);
       control.hideVirtualKeyboard();
       control.cancelLocalInput();
@@ -175,13 +189,14 @@
     updateMouse() {
       const visible = !control.viewOnly && this.active && this.connected && this.videoReady && this.mouseVisible;
       byId("session-view-only").setAttribute("aria-pressed", String(control.viewOnly));
-      for (const id of ["session-keyboard", "session-mouse-mode", "session-mouse", "session-files", "session-clipboard"])
+      for (const id of ["session-keyboard", "session-mouse-mode", "session-mouse", "session-mouse-follow", "session-files", "session-clipboard"])
         byId(id).hidden = control.viewOnly;
       if (!visible && this.drag?.target === mouse) this.endDrag(null, true);
       mouse.style.display = visible ? "flex" : "none";
       if (!this.active) control.virtualMouse.layout(null);
       byId("session-mouse-label").textContent = this.mouseVisible ? "收起鼠标" : "虚拟鼠标";
       byId("session-mouse").setAttribute("aria-pressed", String(this.mouseVisible));
+      byId("session-mouse-follow").setAttribute("aria-pressed", String(control.virtualMouse.followsPointer));
       byId("session-mouse-mode-label").textContent = control.state.mobileControlMode === "relative" ? "相对鼠标" : "绝对鼠标";
       this.layout();
     }
@@ -394,7 +409,7 @@
       event.preventDefault();
       drag.moved = true;
       if (drag.target === mouse) {
-        control.virtualMouse.moveBy(dx, dy, true);
+        control.virtualMouse.moveGripBy(dx, dy);
         drag.x = point.clientX;
         drag.y = point.clientY;
         return;
@@ -439,7 +454,7 @@
         const step = steps[event.key];
         if (!step) return;
         event.preventDefault();
-        control.virtualMouse.moveBy(...step);
+        control.virtualMouse.moveGripBy(...step);
       });
       document.addEventListener("mousemove", event => this.moveDrag(event));
       document.addEventListener("touchmove", event => this.moveDrag(event), { passive: false });
@@ -516,7 +531,16 @@
         this.close(); control.toggleVirtualKeyboard();
       });
       byId("session-mouse").addEventListener("click", () => {
-        control.cancelLocalInput(); this.mouseVisible = !this.mouseVisible; this.close();
+        control.cancelLocalInput();
+        this.mouseVisible = !this.mouseVisible;
+        saveMousePreference("virtualMouseVisible", this.mouseVisible);
+        this.close();
+      });
+      byId("session-mouse-follow").addEventListener("click", () => {
+        control.cancelLocalInput();
+        control.virtualMouse.followsPointer = !control.virtualMouse.followsPointer;
+        saveMousePreference("mouseBarFollowsPointer", control.virtualMouse.followsPointer);
+        this.updateMouse();
       });
       byId("session-mouse-mode").addEventListener("click", () => {
         const mode = control.state.mobileControlMode === "relative" ? "absolute" : "relative";
